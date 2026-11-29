@@ -9,3 +9,4 @@ hailo_face_recognition:
       video_height: 720
       video_fps: 15
       object_detection: true # Running the object detection
+      draw_overlay: true # Draw boxes/labels on ~/image_bbx frames (CPU cost)

@@ -48,10 +48,12 @@ class HailoDetection(app_callback_class):
         gallery: Gallery,
         frame_callback: Callable[[cv2.UMat], None],
         detections_callback: Callable[[Detection2DArray], None],
+        frame_needed: Callable[[], bool] = lambda: True,
     ):
         app_callback_class.__init__(self)
         self.frame_callback = frame_callback
         self.detections_callback = detections_callback
+        self.frame_needed = frame_needed
         self.gallery = gallery
 
     # This is the callback function that will be called when data is available from the pipeline
@@ -65,13 +67,15 @@ class HailoDetection(app_callback_class):
         if buffer is None:
             return Gst.PadProbeReturn.OK
 
-        # Get the caps from the pad
-        format, width, height = get_caps_from_pad(pad)
-
         frame = None
-        if format is not None and width is not None and height is not None:
-            # Get video frame
-            frame = get_numpy_from_buffer(buffer, format, width, height)
+        # Copying, annotating and JPEG-encoding a full frame is the most
+        # expensive part of this callback, so skip it when nobody listens.
+        if self.frame_needed():
+            # Get the caps from the pad
+            format, width, height = get_caps_from_pad(pad)
+            if format is not None and width is not None and height is not None:
+                # Get video frame
+                frame = get_numpy_from_buffer(buffer, format, width, height)
 
         # Get the detections from the buffer
         roi = hailo.get_roi_from_buffer(buffer)
@@ -106,7 +110,6 @@ def map_to_ros2_detection_2d_array(
         person_embeddings = detection.get_objects_typed(hailo.HAILO_CLASSIFICATION)
         if len(person_embeddings) > 0:
             label += f": {person_embeddings[0].get_label()}"
-            print("classification: ", person_embeddings[0].get_label())
         track_id = 0
         track = detection.get_objects_typed(hailo.HAILO_UNIQUE_ID)
 
@@ -122,11 +125,6 @@ def map_to_ros2_detection_2d_array(
         hypothesis.hypothesis.score = float(confidence)
         detection_2d.results.append(hypothesis)
         detections_2d.append(detection_2d)
-        print(
-            f"Detection: ID: {track_id} "
-            f"Label: {label} "
-            f"Confidence: {confidence:.2f}\n"
-        )
     return detections_2d
 
 
