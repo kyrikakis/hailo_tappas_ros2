@@ -71,6 +71,7 @@ class FaceRecognitionNode(Node):
                 ("video_height", Parameter.Type.INTEGER),
                 ("video_fps", Parameter.Type.INTEGER),
                 ("object_detection", Parameter.Type.BOOL),
+                ("draw_overlay", True),
             ],
         )
         input = self.get_parameter("input").get_parameter_value().string_value
@@ -90,6 +91,7 @@ class FaceRecognitionNode(Node):
         )
         video_fps = self.get_parameter("video_fps").get_parameter_value().integer_value
         object_detection = self.get_parameter("object_detection").get_parameter_value().bool_value
+        draw_overlay = self.get_parameter("draw_overlay").get_parameter_value().bool_value
 
         gallery_file_path = self._get_absolute_file_path_in_build_dir(
             local_gallery_file
@@ -100,7 +102,12 @@ class FaceRecognitionNode(Node):
         )
 
         self.face_recognition = HailoDetection(
-            self.gallery, self.frame_callback, self.detection_callback
+            self.gallery,
+            self.frame_callback,
+            self.detection_callback,
+            frame_needed=lambda: (
+                self.image_publisher_compressed.get_subscription_count() > 0
+            ),
         )
 
         gstreamer_app = GStreamerFaceRecognitionApp(
@@ -109,6 +116,7 @@ class FaceRecognitionNode(Node):
             video_height,
             video_fps,
             object_detection,
+            draw_overlay,
             self.face_recognition.app_callback,
         )
 

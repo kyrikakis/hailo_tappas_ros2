@@ -22,8 +22,6 @@ import os
 import gi
 import threading
 import sys
-import cv2
-import numpy as np
 
 gi.require_version("Gst", "1.0")
 
@@ -228,21 +226,25 @@ def picamera_thread(
     # Initialize Picamera2
     with Picamera2() as picam2:
         if picamera_config is None:
-            # Default configuration
-            main = {"size": (video_width, video_height), "format": "RGB888"}
-            lores = {"size": (video_width, video_height), "format": "RGB888"}
+            # Default configuration: a single stream in Picamera2's "BGR888"
+            # format, which is laid out as R,G,B in memory, i.e. GStreamer RGB.
+            # This avoids a second ISP output and a per-frame CPU colour swap.
+            main = {"size": (video_width, video_height), "format": "BGR888"}
             controls = {"FrameRate": video_fps}
             config = picam2.create_preview_configuration(
-                main=main, lores=lores, controls=controls
+                main=main, lores=None, controls=controls
             )
         else:
             config = picamera_config
         # Configure the camera with the created configuration
         picam2.configure(config)
-        # Update GStreamer caps based on 'lores' stream
-        lores_stream = config["lores"]
-        format_str = "RGB" if lores_stream["format"] == "RGB888" else video_format
-        width, height = lores_stream["size"]
+        stream_name = "lores" if config.get("lores") else "main"
+        stream = config[stream_name]
+        # Picamera2 names formats after DRM fourccs, so the byte order is reversed
+        format_str = {"BGR888": "RGB", "RGB888": "BGR"}.get(
+            stream["format"], video_format
+        )
+        width, height = stream["size"]
         print(
             f"Picamera2 configuration: width={width}, height={height}, format={format_str}"
         )
@@ -256,19 +258,15 @@ def picamera_thread(
         picam2.start()
         frame_count = 0
         print("picamera_process started")
+        buffer_duration = Gst.util_uint64_scale_int(1, Gst.SECOND, video_fps)
         while True:
-            frame_data = picam2.capture_array("lores")
-            # frame_data = np.random.randint(0, 255, (height, width, 3), dtype=np.uint8)
+            frame_data = picam2.capture_array(stream_name)
             if frame_data is None:
                 print("Failed to capture frame.")
                 break
-            # Convert framontigue data if necessary
-            frame = cv2.cvtColor(frame_data, cv2.COLOR_BGR2RGB)
-            frame = np.asarray(frame)
             # Create Gst.Buffer by wrapping the frame data
-            buffer = Gst.Buffer.new_wrapped(frame.tobytes())
+            buffer = Gst.Buffer.new_wrapped(frame_data.tobytes())
             # Set buffer PTS and duration
-            buffer_duration = Gst.util_uint64_scale_int(1, Gst.SECOND, 30)
             buffer.pts = frame_count * buffer_duration
             buffer.duration = buffer_duration
             # Push the buffer to appsrc

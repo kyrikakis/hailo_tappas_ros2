@@ -43,6 +43,7 @@ class GStreamerFaceRecognitionApp(GStreamerApp):
         video_height: int,
         video_fps: int,
         object_detection: bool,
+        draw_overlay: bool,
         app_callback: Callable[
             [gi.repository.Gst.Pad, gi.repository.Gst.PadProbeInfo], None
         ],
@@ -52,6 +53,7 @@ class GStreamerFaceRecognitionApp(GStreamerApp):
 
         self.app_callback = app_callback
         self.object_detection = object_detection
+        self.draw_overlay = draw_overlay
         # Additional initialization code can be added here
         # Set Hailo parameters these parameters should be set based on the model used
         self.vdevice_group_id = 1
@@ -231,6 +233,8 @@ class GStreamerFaceRecognitionApp(GStreamerApp):
         return inference_pipeline
 
     def overlay_pipeline(self):
+        if not self.draw_overlay:
+            return ""
         user_callback_pipeline = (
             "queue name=hailo_pre_draw2 leaky=no max-size-buffers=30 max-size-bytes=0 \
                 max-size-time=0 ! "
