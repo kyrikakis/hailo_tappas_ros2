@@ -72,6 +72,8 @@ class FaceRecognitionNode(Node):
                 ("video_fps", Parameter.Type.INTEGER),
                 ("object_detection", Parameter.Type.BOOL),
                 ("draw_overlay", True),
+                ("hflip", False),
+                ("vflip", False),
             ],
         )
         input = self.get_parameter("input").get_parameter_value().string_value
@@ -92,6 +94,8 @@ class FaceRecognitionNode(Node):
         video_fps = self.get_parameter("video_fps").get_parameter_value().integer_value
         object_detection = self.get_parameter("object_detection").get_parameter_value().bool_value
         draw_overlay = self.get_parameter("draw_overlay").get_parameter_value().bool_value
+        hflip = self.get_parameter("hflip").get_parameter_value().bool_value
+        vflip = self.get_parameter("vflip").get_parameter_value().bool_value
 
         gallery_file_path = self._get_absolute_file_path_in_build_dir(
             local_gallery_file
@@ -120,6 +124,8 @@ class FaceRecognitionNode(Node):
             object_detection,
             draw_overlay,
             self.face_recognition.app_callback,
+            hflip,
+            vflip,
         )
 
         self.detection_thread = Thread(target=gstreamer_app.run)

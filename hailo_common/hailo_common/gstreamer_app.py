@@ -26,6 +26,7 @@ import sys
 gi.require_version("Gst", "1.0")
 
 try:
+    from libcamera import Transform
     from picamera2 import Picamera2
 except ImportError:
     pass  # Available only on Pi OS
@@ -41,6 +42,8 @@ class GStreamerApp:
         video_width: int = 1280,
         video_height: int = 720,
         video_fps: int = 15,
+        hflip: bool = False,
+        vflip: bool = False,
     ):
         # Set the process title
         setproctitle.setproctitle("Hailo Python App")
@@ -71,6 +74,9 @@ class GStreamerApp:
         self.video_width = video_width
         self.video_height = video_height
         self.video_fps = video_fps
+        # Camera transform (rpi input only), e.g. hflip for a mirrored image
+        self.hflip = hflip
+        self.vflip = vflip
         self.video_format = "RGB"
         self.hef_path = None
         self.app_callback = None
@@ -180,6 +186,9 @@ class GStreamerApp:
                     self.video_height,
                     self.video_fps,
                     self.video_format,
+                    None,
+                    self.hflip,
+                    self.vflip,
                 ),
             )
             self.threads.append(picam_thread)
@@ -217,7 +226,8 @@ class GStreamerApp:
 
 
 def picamera_thread(
-    pipeline, video_width, video_height, video_fps, video_format, picamera_config=None
+    pipeline, video_width, video_height, video_fps, video_format, picamera_config=None,
+    hflip=False, vflip=False,
 ):
     appsrc = pipeline.get_by_name("app_source")
     appsrc.set_property("is-live", True)
@@ -231,8 +241,10 @@ def picamera_thread(
             # This avoids a second ISP output and a per-frame CPU colour swap.
             main = {"size": (video_width, video_height), "format": "BGR888"}
             controls = {"FrameRate": video_fps}
+            # The transform is done by the sensor (its flip controls): no CPU cost
             config = picam2.create_preview_configuration(
-                main=main, lores=None, controls=controls
+                main=main, lores=None, controls=controls,
+                transform=Transform(hflip=int(hflip), vflip=int(vflip)),
             )
         else:
             config = picamera_config

@@ -47,9 +47,11 @@ class GStreamerFaceRecognitionApp(GStreamerApp):
         app_callback: Callable[
             [gi.repository.Gst.Pad, gi.repository.Gst.PadProbeInfo], None
         ],
+        hflip: bool = False,
+        vflip: bool = False,
     ):
         # Call the parent class constructor
-        super().__init__(input, video_width, video_height, video_fps)
+        super().__init__(input, video_width, video_height, video_fps, hflip, vflip)
 
         self.app_callback = app_callback
         self.object_detection = object_detection

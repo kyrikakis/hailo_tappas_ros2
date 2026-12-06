@@ -11,4 +11,8 @@ hailo_face_recognition:
       video_height: 720
       video_fps: 15
       object_detection: true # Running the object detection
+      # Mirror the camera image (rpi input): the robot's Camera Module 3 delivers it
+      # mirrored left-right (text reads backwards). Done by the sensor, no CPU cost.
+      hflip: true
+      vflip: false
       draw_overlay: true # Draw boxes/labels on ~/image_bbx frames (CPU cost)
