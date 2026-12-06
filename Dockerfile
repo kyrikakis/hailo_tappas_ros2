@@ -93,6 +93,10 @@ RUN source /opt/ros/jazzy/setup.bash && \
     cd /workspaces && \
     colcon build --symlink-install --packages-skip vision_msgs vision_msgs_rviz_plugins
 
+# pytest 9 (pulled in unpinned by colcon-common-extensions above) dropped a hook argument
+# that ROS Jazzy's launch_testing plugin uses: pytest does not start. 8.3.5 worked.
+RUN pip install --break-system-packages pytest==8.3.5
+
 # Test project
 RUN source /opt/ros/jazzy/setup.bash && \
     cd /workspaces && \
