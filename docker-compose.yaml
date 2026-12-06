@@ -7,6 +7,8 @@ services:
     devices:
       - /dev/dri:/dev/dri
     volumes:
+      # Saved faces (local_gallery_file): kept when the container is recreated
+      - hailo_data:/data/hailo
       - /tmp/.X11-unix:/tmp/.X11-unix
       - /dev:/dev
       - /lib/firmware:/lib/firmware
@@ -17,3 +19,6 @@ services:
     tty: true
     stdin_open: true
     restart: always
+
+volumes:
+  hailo_data:

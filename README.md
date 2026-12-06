@@ -136,6 +136,10 @@ If you want to run it directly:
 ros2 launch hailo_face_recognition hailo.launch.py
 ```
 
+Saved faces go to `/data/hailo/local_gallery.json` (`local_gallery_file` in
+`hailo_params.yaml`), on the `hailo_data` volume of `docker-compose.yaml`, so they survive
+a new container.
+
 Saving a detected face in the gallery
 
 ```

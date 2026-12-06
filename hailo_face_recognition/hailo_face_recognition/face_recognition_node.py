@@ -96,6 +96,8 @@ class FaceRecognitionNode(Node):
         gallery_file_path = self._get_absolute_file_path_in_build_dir(
             local_gallery_file
         )
+        # The gallery is written on the first saved face: its folder must exist
+        os.makedirs(os.path.dirname(gallery_file_path), exist_ok=True)
         self.gallery = Gallery(
             json_file_path=gallery_file_path,
             similarity_thr=similarity_threshhold,
@@ -126,7 +128,7 @@ class FaceRecognitionNode(Node):
     def _get_absolute_file_path_in_build_dir(self, file: str) -> str:
         # Get the directory of the current Python file
         current_dir = os.path.dirname(os.path.abspath(__file__))
-        # Construct the absolute file path
+        # Construct the absolute file path (an absolute file is kept as it is)
         absolute_file_path = os.path.join(current_dir, "resources", file)
         return absolute_file_path
 
