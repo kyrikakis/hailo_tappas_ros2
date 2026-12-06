@@ -847,3 +847,138 @@ def test_append_track_id_not_in_view(tmp_path: Path):
         gallery.append_new_item(external_id="Stefanos", append=False, track_id=9)
         == GalleryAppendStatus.NO_EMBEDDINGS_FOUND
     )
+
+
+class FakeFace:
+    """A tracked face that keeps its metadata, like the tracker's keep-past-metadata."""
+
+    def __init__(self, track_id: int, embedding):
+        self.unique_id = hailo.HailoUniqueID(track_id, hailo.TRACKING_ID)
+        self.embedding = embedding
+        self.objects = []
+
+    def frame(self, embedding=True):
+        """Show the face in the next frame, with or without a new embedding."""
+        self.with_embedding = embedding
+        return self
+
+    def get_objects_typed(self, kind):
+        if kind == hailo.HAILO_UNIQUE_ID:
+            return [self.unique_id] + [o for o in self.objects
+                                       if isinstance(o, hailo.HailoUniqueID)]
+        if kind == hailo.HAILO_MATRIX:
+            if not self.with_embedding:
+                return []
+            matrix = MagicMock()
+            matrix.get_data.return_value = self.embedding.tolist()
+            return [matrix]
+        if kind == hailo.HAILO_CLASSIFICATION:
+            return [o for o in self.objects if isinstance(o, hailo.HailoClassification)]
+        return []
+
+    def add_object(self, obj):
+        self.objects.append(obj)
+
+    def remove_object(self, obj):
+        self.objects.remove(obj)
+
+    def names(self):
+        return [o.get_label() for o in self.get_objects_typed(hailo.HAILO_CLASSIFICATION)]
+
+
+def _entry(name, *embeddings):
+    return {"FaceRecognition": {"Name": name, "Embeddings": [
+        {"HailoMatrix": {"width": 1, "height": 1, "features": 512, "data": e.tolist()}}
+        for e in embeddings]}}
+
+
+def test_a_name_saved_twice_in_the_file_is_one_id(tmp_path: Path):
+    # A second view saved under the same name is a second entry in the file
+    path = tmp_path / "test.json"
+    front, side = generate_realistic_embedding(), generate_realistic_embedding()
+    with open(path, "w") as f:
+        json.dump([_entry("Stefanos", front), _entry("Stefanos", side)], f)
+    gallery = Gallery(json_file_path=str(path))
+    assert gallery.m_embedding_external_ids == ["Stefanos"]
+    assert len(gallery.m_embeddings[0]) == 2
+
+
+def test_delete_forgets_every_view_of_the_name(tmp_path: Path):
+    path = tmp_path / "test.json"
+    front, side, other = (generate_realistic_embedding() for _ in range(3))
+    with open(path, "w") as f:
+        json.dump([_entry("Stefanos", front), _entry("Mia", other),
+                   _entry("Stefanos", side)], f)
+    gallery = Gallery(json_file_path=str(path))
+    assert gallery.delete_item_by_external_id("Stefanos") == GalleryDeletionStatus.SUCCESS
+    assert gallery.m_embedding_external_ids == ["Mia"]
+    face = FakeFace(7, side)
+    gallery.update([face.frame()])
+    assert face.names() == []       # not recognised from the other view
+    mia = FakeFace(8, other)
+    gallery.update([mia.frame()])
+    assert mia.names() == ["Mia"]
+    with open(path) as f:
+        assert [e["FaceRecognition"]["Name"] for e in json.load(f)] == ["Mia"]
+
+
+def test_delete_takes_the_name_off_a_tracked_face(tmp_path: Path):
+    gallery = Gallery(json_file_path=str(tmp_path / "test.json"))
+    face = FakeFace(5, generate_realistic_embedding())
+    gallery.update([face.frame()])
+    assert gallery.append_new_item("Stefanos", append=False) == GalleryAppendStatus.SUCCESS
+    gallery.update([face.frame()])
+    assert face.names() == ["Stefanos"]
+    assert gallery.delete_item_by_external_id("Stefanos") == GalleryDeletionStatus.SUCCESS
+    # The tracker keeps the old classification on the face: the next frame drops it,
+    # also a frame without a new embedding
+    gallery.update([face.frame(embedding=False)])
+    assert face.names() == []
+    gallery.update([face.frame()])
+    assert face.names() == []
+    # Saved again: the same face, the same name, really written
+    assert gallery.append_new_item("Stefanos", append=False) == GalleryAppendStatus.SUCCESS
+    gallery.update([face.frame()])
+    assert face.names() == ["Stefanos"]
+    with open(str(tmp_path / "test.json")) as f:
+        assert [e["FaceRecognition"]["Name"] for e in json.load(f)] == ["Stefanos"]
+
+
+def test_delete_keeps_the_other_faces_ids(tmp_path: Path):
+    gallery = Gallery(json_file_path=str(tmp_path / "test.json"))
+    a, b, c = (FakeFace(i, generate_realistic_embedding()) for i in (1, 2, 3))
+    for face, name in ((a, "A"), (b, "B"), (c, "C")):
+        gallery.update([face.frame()])
+        assert gallery.append_new_item(name, append=False) == GalleryAppendStatus.SUCCESS
+    assert gallery.delete_item_by_external_id("B") == GalleryDeletionStatus.SUCCESS
+    assert gallery.tracking_id_to_global_id == {1: 0, 3: 1}
+    gallery.update([a.frame(), b.frame(), c.frame()])
+    assert (a.names(), b.names(), c.names()) == (["A"], [], ["C"])
+
+
+def test_a_renamed_face_shows_its_new_name(tmp_path: Path):
+    gallery = Gallery(json_file_path=str(tmp_path / "test.json"))
+    face = FakeFace(5, generate_realistic_embedding())
+    gallery.update([face.frame()])
+    assert gallery.append_new_item("Bambu", append=False) == GalleryAppendStatus.SUCCESS
+    gallery.update([face.frame()])
+    assert gallery.append_new_item("Stefanos", append=True) == GalleryAppendStatus.SUCCESS
+    gallery.update([face.frame()])
+    assert face.names() == ["Stefanos"]
+
+
+def test_save_takes_a_recent_embedding_of_the_face(tmp_path: Path):
+    # The last frame came without an embedding for the face: a recent one counts
+    gallery = Gallery(json_file_path=str(tmp_path / "test.json"))
+    face = FakeFace(5, generate_realistic_embedding())
+    gallery.update([face.frame()])
+    gallery.update([face.frame(embedding=False)])
+    assert (gallery.append_new_item("Stefanos", append=False, track_id=5)
+            == GalleryAppendStatus.SUCCESS)
+    # Too old: not saved
+    other = FakeFace(6, generate_realistic_embedding())
+    gallery.update([other.frame()])
+    for _ in range(Gallery.EMBEDDING_FRAMES + 1):
+        gallery.update([other.frame(embedding=False)])
+    assert (gallery.append_new_item("Mia", append=False, track_id=6)
+            == GalleryAppendStatus.NO_EMBEDDINGS_FOUND)
