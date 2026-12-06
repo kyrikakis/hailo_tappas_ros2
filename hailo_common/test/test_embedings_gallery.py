@@ -792,3 +792,58 @@ def test_delete_one_item_not_found(gallery_and_json):
     with open(str(test_json_path), "r") as f:
         data = json.load(f)
     assert len(data) == 2
+
+
+def _face(track_id: int, embedding: np.ndarray) -> MagicMock:
+    """A face detection with a tracker id and an embedding."""
+    unique_id = MagicMock()
+    unique_id.get_id.return_value = track_id
+    matrix = MagicMock()
+    matrix.get_data.return_value = embedding
+    detection = MagicMock()
+
+    def objects(kind):
+        if kind == hailo.HAILO_UNIQUE_ID:
+            return [unique_id]
+        if kind == hailo.HAILO_MATRIX:
+            return [matrix]
+        return []
+
+    detection.get_objects_typed.side_effect = objects
+    return detection
+
+
+def test_append_two_faces_without_track_id(tmp_path: Path):
+    gallery = Gallery(json_file_path=str(tmp_path / "test.json"))
+    gallery.update(
+        [_face(3, generate_realistic_embedding()), _face(4, generate_realistic_embedding())]
+    )
+    assert (
+        gallery.append_new_item(external_id="Stefanos", append=False)
+        == GalleryAppendStatus.MULTIPLE_EMBEDDINGS_FOUND
+    )
+
+
+def test_append_one_of_two_faces_by_track_id(tmp_path: Path):
+    gallery = Gallery(json_file_path=str(tmp_path / "test.json"))
+    stefanos, other = generate_realistic_embedding(), generate_realistic_embedding()
+    gallery.update([_face(3, other), _face(4, stefanos)])
+    assert (
+        gallery.append_new_item(external_id="Stefanos", append=False, track_id=4)
+        == GalleryAppendStatus.SUCCESS
+    )
+    assert gallery.tracking_id_to_global_id == {4: 0}
+    with open(str(tmp_path / "test.json"), "r") as f:
+        data = json.load(f)
+    assert data[0]["FaceRecognition"]["Name"] == "Stefanos"
+    saved = data[0]["FaceRecognition"]["Embeddings"][0]["HailoMatrix"]["data"]
+    assert np.allclose(np.array(saved).flatten(), stefanos.flatten())
+
+
+def test_append_track_id_not_in_view(tmp_path: Path):
+    gallery = Gallery(json_file_path=str(tmp_path / "test.json"))
+    gallery.update([_face(3, generate_realistic_embedding())])
+    assert (
+        gallery.append_new_item(external_id="Stefanos", append=False, track_id=9)
+        == GalleryAppendStatus.NO_EMBEDDINGS_FOUND
+    )

@@ -1,5 +1,8 @@
 string id
 bool append
+# The tracker's id of the face to save (Detection2D.id on the detections
+# topic), to save one face while others are in view. 0: the only face in view.
+int32 track_id
 ---
 # 0: SUCCESS, 
 # 1: ID_FOUND_WITH_SIMILAR_EMBEDDING, 

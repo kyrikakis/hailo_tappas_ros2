@@ -351,18 +351,34 @@ class Gallery:
             if self.m_embeddings:
                 self._new_embedding_to_global_id(new_embedding, detection, track_id)
 
-    def append_new_item(self, external_id: str, append: bool) -> GalleryAppendStatus:
-        # debugpy.debug_this_thread()
-        if not self.last_face_detections:
-            return GalleryAppendStatus.NO_EMBEDDINGS_FOUND
-        if len(self.last_face_detections) > 1:
-            return GalleryAppendStatus.MULTIPLE_EMBEDDINGS_FOUND
-        detection = self.last_face_detections[0]
+    @staticmethod
+    def _track_id_of(detection: hailo.HailoDetection) -> Optional[int]:
         track_ids = detection.get_objects_typed(hailo.HAILO_UNIQUE_ID)
-        if not track_ids:
+        return track_ids[0].get_id() if track_ids else None
+
+    def append_new_item(
+        self, external_id: str, append: bool, track_id: int = 0
+    ) -> GalleryAppendStatus:
+        """Save the face in the last frame under external_id.
+
+        track_id: the tracker's id of the face to save (Detection2D.id on the
+        detections topic), so one face can be saved while others are in view;
+        0 = the only face in view (MULTIPLE_EMBEDDINGS_FOUND with several).
+        A track_id not in the last frame is NO_EMBEDDINGS_FOUND.
+        """
+        # debugpy.debug_this_thread()
+        detections = list(self.last_face_detections)  # update() replaces it
+        if track_id:
+            detections = [d for d in detections if self._track_id_of(d) == track_id]
+        if not detections:
+            return GalleryAppendStatus.NO_EMBEDDINGS_FOUND
+        if len(detections) > 1:
+            return GalleryAppendStatus.MULTIPLE_EMBEDDINGS_FOUND
+        detection = detections[0]
+        track_id = self._track_id_of(detection)
+        if track_id is None:
             print("Gallery Error: no track_id in detection")
             return GalleryAppendStatus.ERROR
-        track_id = track_ids[0].get_id()
         new_embedding = self._get_embedding_matrix(detection)
         if new_embedding is None:
             print("Gallery Error: no embedding in detection")

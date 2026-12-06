@@ -133,8 +133,12 @@ class FaceRecognitionNode(Node):
     def add_face_callback(
         self, request: SaveGalleryItem.Request, response: SaveGalleryItem.Response
     ):
-        self.get_logger().info(f"Incoming request: Add face {request.id}")
-        status = self.gallery.append_new_item(request.id, request.append)
+        self.get_logger().info(
+            f"Incoming request: Add face {request.id} (track {request.track_id})"
+        )
+        status = self.gallery.append_new_item(
+            request.id, request.append, request.track_id
+        )
         match status:
             case GalleryAppendStatus.SUCCESS:
                 response.result = 0
@@ -162,7 +166,11 @@ class FaceRecognitionNode(Node):
                 response.message = "Error: Multiple faces found"
             case GalleryAppendStatus.NO_EMBEDDINGS_FOUND:
                 response.result = 3
-                response.message = "Error: No faces found"
+                response.message = (
+                    f"Error: No face with track id {request.track_id} found"
+                    if request.track_id
+                    else "Error: No faces found"
+                )
             case _:
                 response.result = 4
                 response.message = "Failed, see the logs for more details"
