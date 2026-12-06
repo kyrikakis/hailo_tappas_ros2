@@ -795,11 +795,11 @@ def test_delete_one_item_not_found(gallery_and_json):
 
 
 def _face(track_id: int, embedding: np.ndarray) -> MagicMock:
-    """A face detection with a tracker id and an embedding."""
+    """Build a face detection with a tracker id and an embedding."""
     unique_id = MagicMock()
     unique_id.get_id.return_value = track_id
     matrix = MagicMock()
-    matrix.get_data.return_value = embedding
+    matrix.get_data.return_value = embedding.tolist()  # as the Hailo gives it
     detection = MagicMock()
 
     def objects(kind):

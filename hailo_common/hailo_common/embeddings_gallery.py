@@ -359,13 +359,11 @@ class Gallery:
     def append_new_item(
         self, external_id: str, append: bool, track_id: int = 0
     ) -> GalleryAppendStatus:
-        """Save the face in the last frame under external_id.
-
-        track_id: the tracker's id of the face to save (Detection2D.id on the
-        detections topic), so one face can be saved while others are in view;
-        0 = the only face in view (MULTIPLE_EMBEDDINGS_FOUND with several).
-        A track_id not in the last frame is NO_EMBEDDINGS_FOUND.
-        """
+        """Save the face in the last frame under external_id."""
+        # track_id: the tracker's id of the face to save (Detection2D.id on the
+        # detections topic), so one face can be saved while others are in view;
+        # 0 = the only face in view (MULTIPLE_EMBEDDINGS_FOUND with several).
+        # A track_id not in the last frame is NO_EMBEDDINGS_FOUND.
         # debugpy.debug_this_thread()
         detections = list(self.last_face_detections)  # update() replaces it
         if track_id:
