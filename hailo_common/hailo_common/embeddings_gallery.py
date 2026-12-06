@@ -81,6 +81,13 @@ class Gallery:
         self.m_json_file_path: Optional[str] = json_file_path
 
         self.last_face_detections: List[hailo.HailoDetection] = []
+        # A face's latest embedding by track id (detection, embedding, frame number):
+        # saving takes it when the last frame came without one for that face
+        self.last_embeddings: Dict[int, Tuple[hailo.HailoDetection, Any, int]] = {}
+        self.frame_number = 0
+        # Tracks whose name was deleted: the tracker keeps past metadata, so their
+        # old name stays on the face until it is taken off (update)
+        self.forgotten_tracks: set = set()
 
         self._load_local_gallery_from_json(self.m_json_file_path)
 
@@ -129,8 +136,15 @@ class Gallery:
             if isinstance(entry, dict) and "FaceRecognition" in entry:
                 face_recognition = entry["FaceRecognition"]
                 if "Embeddings" in face_recognition:
-                    global_id = self._create_new_global_id()
-                    external_ids.append(face_recognition.get("Name", ""))
+                    # One id per name: a name saved again (another view) is a
+                    # second entry in the file, and loaded as a second id it
+                    # survived a delete, which removes only the first
+                    name = face_recognition.get("Name", "")
+                    if name in external_ids:
+                        global_id = external_ids.index(name)
+                    else:
+                        global_id = self._create_new_global_id()
+                        external_ids.append(name)
                     embeddings = face_recognition["Embeddings"]
                     for embedding_entry in embeddings:
                         if "HailoMatrix" in embedding_entry:
@@ -280,10 +294,22 @@ class Gallery:
                 if obj.get_classification_type() == classification_type
             ]
             name = self.m_embedding_external_ids[global_id]
-            if not existing_recognitions:
-                detection.add_object(
-                    hailo.HailoClassification(classification_type, name, 1.0)
-                )
+            if existing_recognitions and all(
+                obj.get_label() == name for obj in existing_recognitions
+            ):
+                return
+            # The tracker keeps past metadata: a renamed face kept its old name
+            for obj in existing_recognitions:
+                detection.remove_object(obj)
+            detection.add_object(
+                hailo.HailoClassification(classification_type, name, 1.0)
+            )
+
+    @staticmethod
+    def _remove_recognitions(detection: hailo.HailoDetection):
+        for obj in detection.get_objects_typed(hailo.HAILO_CLASSIFICATION):
+            if obj.get_classification_type() == "recognition_result":
+                detection.remove_object(obj)
 
     def _add_global_id_to_object(
         self,
@@ -292,6 +318,7 @@ class Gallery:
         unique_id: int,
     ):
         self.tracking_id_to_global_id[unique_id] = global_id
+        self.forgotten_tracks.discard(unique_id)
         global_ids = [
             obj
             for obj in detection.get_objects_typed(hailo.HAILO_UNIQUE_ID)
@@ -337,19 +364,33 @@ class Gallery:
 
     def update(self, detections: List[hailo.HailoDetection]):
         # debugpy.debug_this_thread()
-        self.last_face_detections = []  # Reset the detections
+        self.frame_number += 1
+        faces = []  # swapped in whole: save_face reads it from another thread
         for detection in detections:
             track_ids = detection.get_objects_typed(hailo.HAILO_UNIQUE_ID)
             if not track_ids:
                 continue
             track_id = track_ids[0].get_id()
+            if track_id in self.forgotten_tracks:
+                self._remove_recognitions(detection)
             new_embedding = self._get_embedding_matrix(detection)
             if new_embedding is None:
-                # No embedding exists in this detection object, continue to next detection
+                # No embedding in this frame: a recent one of this face still counts
+                cached = self.last_embeddings.get(track_id)
+                if cached and self.frame_number - cached[2] <= self.EMBEDDING_FRAMES:
+                    faces.append(detection)
                 continue
-            self.last_face_detections.append(detection)
+            self.last_embeddings[track_id] = (detection, new_embedding, self.frame_number)
+            faces.append(detection)
             if self.m_embeddings:
                 self._new_embedding_to_global_id(new_embedding, detection, track_id)
+        self.last_face_detections = faces
+        old = self.frame_number - self.EMBEDDING_FRAMES
+        for track_id in [t for t, c in self.last_embeddings.items() if c[2] < old]:
+            del self.last_embeddings[track_id]
+
+    # How long a face's embedding counts for saving it (frames, 2 s at 15 fps)
+    EMBEDDING_FRAMES = 30
 
     @staticmethod
     def _track_id_of(detection: hailo.HailoDetection) -> Optional[int]:
@@ -378,6 +419,8 @@ class Gallery:
             print("Gallery Error: no track_id in detection")
             return GalleryAppendStatus.ERROR
         new_embedding = self._get_embedding_matrix(detection)
+        if new_embedding is None and track_id in self.last_embeddings:
+            new_embedding = self.last_embeddings[track_id][1]
         if new_embedding is None:
             print("Gallery Error: no embedding in detection")
             return GalleryAppendStatus.ERROR
@@ -418,22 +461,25 @@ class Gallery:
 
     def delete_item_by_external_id(self, external_id: str) -> GalleryDeletionStatus:
         if external_id in self.m_embedding_external_ids:
-            index_to_remove = self.m_embedding_external_ids.index(external_id)
+            # Every id under the name (a gallery file from before ids were merged
+            # on loading can hold several), highest first so the others keep theirs
+            removed = [
+                i for i, name in enumerate(self.m_embedding_external_ids)
+                if name == external_id
+            ]
+            for index_to_remove in reversed(removed):
+                del self.m_embedding_external_ids[index_to_remove]
+                del self.m_embeddings[index_to_remove]
 
-            # Remove from m_embedding_external_ids
-            del self.m_embedding_external_ids[index_to_remove]
-
-            # Remove from m_embeddings
-            del self.m_embeddings[index_to_remove]
-
-            # Update tracking_id_to_global_id (adjust global IDs)
+            # Update tracking_id_to_global_id (adjust global IDs); the faces that
+            # had the name lose it on their next frame (update)
             new_tracking_id_to_global_id = {}
             for track_id, global_id in self.tracking_id_to_global_id.items():
-                if global_id != index_to_remove:
-                    if global_id > index_to_remove:
-                        new_tracking_id_to_global_id[track_id] = global_id - 1
-                    else:
-                        new_tracking_id_to_global_id[track_id] = global_id
+                if global_id in removed:
+                    self.forgotten_tracks.add(track_id)
+                else:
+                    shift = sum(1 for i in removed if i < global_id)
+                    new_tracking_id_to_global_id[track_id] = global_id - shift
             self.tracking_id_to_global_id = new_tracking_id_to_global_id
 
             # Remove from JSON file
