@@ -25,10 +25,10 @@ H8_HEFS=(
   "https://hailo-tappas.s3.eu-west-2.amazonaws.com/v3.31/general/hefs/scrfd_10g.hef"
 )
 
+# arcface and scrfd: the v3.31 files above (the unversioned copies are gone, 404,
+# and had the same names)
 H8L_HEFS=(
   "https://hailo-csdata.s3.eu-west-2.amazonaws.com/resources/hefs/h8l_rpi/yolov8s_h8l.hef"
-  "https://hailo-tappas.s3.eu-west-2.amazonaws.com/general/hefs/arcface_mobilefacenet_v1.hef"
-  "https://hailo-tappas.s3.eu-west-2.amazonaws.com/general/hefs/scrfd_10g.hef"
 )
 
 FILES=(
