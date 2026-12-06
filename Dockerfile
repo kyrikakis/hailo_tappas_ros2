@@ -13,8 +13,13 @@ RUN apt-get update && \
 # https://groups.google.com/g/linux.debian.bugs.dist/c/6gM_eBs4LgE
 RUN echo "# See sources.lists.d directory" > /etc/apt/sources.list
 
-RUN wget https://s3.ap-northeast-1.wasabisys.com/download-raw/dpkg/ros2-desktop/debian/bookworm/ros-jazzy-desktop-0.3.2_20240525_arm64.deb && \
-    apt install -y ./ros-jazzy-desktop-0.3.2_20240525_arm64.deb && \
+# ROS 2 Jazzy desktop for Debian bookworm (arm64), built by Ar-Ray-code/rpi-bullseye-ros2.
+# Its wasabisys mirror is gone (404); the same package is on the project's GitHub release.
+ARG ROS_DEB=ros-jazzy-desktop-0.3.2_20240525_arm64.deb
+ARG ROS_DEB_SHA256=ddf1a5d9fea69f9dc2cd1a905eb8bb423b9f8404dd3b289c1d61e3f268600d32
+RUN wget https://github.com/Ar-Ray-code/rpi-bullseye-ros2/releases/download/ros2-0.3.2/${ROS_DEB} && \
+    echo "${ROS_DEB_SHA256}  ${ROS_DEB}" | sha256sum -c - && \
+    apt install -y ./${ROS_DEB} && rm ${ROS_DEB} && \
     pip install --break-system-packages vcstool psutil colcon-common-extensions
 
 # Add Raspberry Pi repository, as this is where we will get the Hailo deb packages
@@ -32,8 +37,10 @@ RUN apt-get update && apt-get install -y python3 ffmpeg x11-utils python3-dev py
     python3-opencv
 
 # Dependencies for rpicam-apps-hailo-postprocess
-RUN apt-get update && apt-get install -y rpicam-apps hailo-tappas-core=3.31.0+1-1 hailo-all=4.20.0
-# Excludes hailort as it fails to install during build stage
+# hailo-all's packages, pinned: HailoRT must match the host's driver (4.20.0). The repo
+# no longer has hailo-all 4.20.0, and 4.20.0+1 adds hailo-dkms (a kernel module build).
+RUN apt-get update && apt-get install -y rpicam-apps hailo-tappas-core=3.31.0+1-1 \
+    hailort=4.20.0-1 hailofw=4.20.0-1 python3-hailort=4.20.0-1 rpicam-apps-hailo-postprocess
 
 # Dependencies for hailo-rpi5-examples
 RUN apt-get update && apt-get install -y python3-venv meson python3-picamera2 sudo
