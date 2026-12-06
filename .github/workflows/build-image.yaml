@@ -9,7 +9,8 @@ on:
 jobs:
   build:
     if: ${{ !startsWith(github.head_ref, 'version-bump-') }}
-    runs-on: ubuntu-latest
+    # Native arm64: the image is arm64 only, emulated on x86 a build took hours
+    runs-on: ubuntu-24.04-arm
 
     permissions:
       contents: read
