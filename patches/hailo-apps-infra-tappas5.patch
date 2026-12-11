@@ -1,0 +1,120 @@
+diff --git a/cpp/depth_estimation.cpp b/cpp/depth_estimation.cpp
+index 6dedac6..44cf725 100644
+--- a/cpp/depth_estimation.cpp
++++ b/cpp/depth_estimation.cpp
+@@ -26,7 +26,7 @@ void filter_scdepth(HailoROIPtr roi) {
+     xt::xarray<uint16_t> tensor_data = common::get_xtensor_uint16(tensor_ptr);
+ 
+     // de-quantization of the xarray from uint16 to float32
+-    xt::xarray<float> logits_dequantized = common::dequantize(tensor_data, tensor_ptr->vstream_info().quant_info.qp_scale, tensor_ptr->vstream_info().quant_info.qp_zp);
++    xt::xarray<float> logits_dequantized = common::dequantize(tensor_data, tensor_ptr->quant_info().qp_scale, tensor_ptr->quant_info().qp_zp);
+     // here, logits_dequantized containes the estimated depth of each pixel in meters.
+ 
+     // allocate and memcpy to a new memory so it points to the right data
+diff --git a/cpp/hailo_nms_decode.hpp b/cpp/hailo_nms_decode.hpp
+index ed85f2f..1d59487 100644
+--- a/cpp/hailo_nms_decode.hpp
++++ b/cpp/hailo_nms_decode.hpp
+@@ -24,7 +24,7 @@ private:
+     float _detection_thr;
+     uint _max_boxes;
+     bool _filter_by_score;
+-    const hailo_vstream_info_t _vstream_info;
++    const hailo_tensor_nms_shape_t _nms_shape;
+ 
+     common::hailo_bbox_float32_t dequantize_hailo_bbox(const auto *bbox_struct)
+     {
+@@ -62,16 +62,10 @@ private:
+ 
+ public:
+     HailoNMSDecode(HailoTensorPtr tensor, std::map<uint8_t, std::string> &labels_dict, float detection_thr = DEFAULT_THRESHOLD, uint max_boxes = DEFAULT_MAX_BOXES, bool filter_by_score = false)
+-        : _nms_output_tensor(tensor), labels_dict(labels_dict), _detection_thr(detection_thr), _max_boxes(max_boxes), _filter_by_score(filter_by_score), _vstream_info(tensor->vstream_info())
++        : _nms_output_tensor(tensor), labels_dict(labels_dict), _detection_thr(detection_thr), _max_boxes(max_boxes), _filter_by_score(filter_by_score), _nms_shape(tensor->nms_shape())
+     {
+-        // making sure that the network's output is indeed an NMS type, by checking the order type value included in the metadata
+-        // if ((HAILO_FORMAT_ORDER_HAILO_NMS != _vstream_info.format.order) && (HAILO_FORMAT_ORDER_HAILO_NMS_BY_CLASS != _vstream_info.format.order))
+-        //     throw std::invalid_argument("Output tensor " + _nms_output_tensor->name() + " is not an NMS type");
+-
+-        // HAILO_FORMAT_ORDER_HAILO_NMS_BY_CLASS is defined only in hailort 3.19 to support earlier versions we set the value manually
+-        // Should be fixed later
+-        static const hailo_format_order_t HAILO_NMS_BY_CLASS_VALUE = (hailo_format_order_t)22;
+-        if ((HAILO_FORMAT_ORDER_HAILO_NMS != _vstream_info.format.order) && (HAILO_NMS_BY_CLASS_VALUE != _vstream_info.format.order))
++        // making sure that the network's output is indeed an NMS type (TAPPAS 5: format().is_nms)
++        if (!tensor->format().is_nms)
+             throw std::invalid_argument("Output tensor " + _nms_output_tensor->name() + " is not an NMS type");
+     };
+ 
+@@ -115,8 +109,8 @@ public:
+ 
+         std::vector<HailoDetection> _objects;
+         _objects.reserve(_max_boxes);
+-        uint32_t max_bboxes_per_class = _vstream_info.nms_shape.max_bboxes_per_class;
+-        uint32_t num_of_classes = _vstream_info.nms_shape.number_of_classes;
++        uint32_t max_bboxes_per_class = _nms_shape.max_bboxes_per_class;
++        uint32_t num_of_classes = _nms_shape.number_of_classes;
+         size_t buffer_offset = 0;
+         uint8_t *buffer = _nms_output_tensor->data();
+         for (size_t class_id = 0; class_id < num_of_classes; class_id++)
+diff --git a/cpp/yolov5seg.cpp b/cpp/yolov5seg.cpp
+index e9307b2..391294c 100644
+--- a/cpp/yolov5seg.cpp
++++ b/cpp/yolov5seg.cpp
+@@ -203,8 +203,8 @@ std::vector<HailoDetection> yolov5_decoding(xt::xarray<uint16_t> &output, const
+ std::vector<HailoDetection> post_per_branch(std::string branch_name, const int index, std::map<std::string, HailoTensorPtr> tensors, std::vector<xt::xarray<float>> anchor_list, std::vector<int> stride_list, const float iou_threshold, const float score_threshold, std::vector<xt::xarray<float>> grids, std::vector<xt::xarray<float>> anchor_grids, const int num_anchors, const int input_width, const int input_height)
+ {
+     auto output = common::get_xtensor_uint16(tensors[branch_name]);
+-    float qp_zp = tensors[branch_name]->vstream_info().quant_info.qp_zp;
+-    float qp_scale = tensors[branch_name]->vstream_info().quant_info.qp_scale;
++    float qp_zp = tensors[branch_name]->quant_info().qp_zp;
++    float qp_scale = tensors[branch_name]->quant_info().qp_scale;
+     return yolov5_decoding(output, stride_list[index], anchor_list[index], grids[index], anchor_grids[index], num_anchors, score_threshold, qp_zp, qp_scale, input_width, input_height);
+ }
+ 
+@@ -214,7 +214,7 @@ std::vector<HailoDetection> post_per_branch(std::string branch_name, const int i
+  *  */
+ std::vector<HailoDetection> yolov5seg_post(auto &tensors, auto &anchor_list, auto &stride_list, const float iou_threshold, const float score_threshold, auto &grids, auto &anchor_grids, const int num_anchors, const int input_width, const int input_height, auto &outputs_name)
+ {
+-    auto proto_tensor = common::dequantize(common::get_xtensor(tensors[outputs_name[0]]), tensors[outputs_name[0]]->vstream_info().quant_info.qp_scale, tensors[outputs_name[0]]->vstream_info().quant_info.qp_zp);
++    auto proto_tensor = common::dequantize(common::get_xtensor(tensors[outputs_name[0]]), tensors[outputs_name[0]]->quant_info().qp_scale, tensors[outputs_name[0]]->quant_info().qp_zp);
+ 
+     // run the postprocess for each branch seperately
+     std::future<std::vector<HailoDetection>> t2 = std::async(post_per_branch, outputs_name[1], 2, tensors, anchor_list, stride_list, iou_threshold, score_threshold, grids, anchor_grids, num_anchors, input_width, input_height);
+diff --git a/cpp/yolov8pose_postprocess.cpp b/cpp/yolov8pose_postprocess.cpp
+index 9136ff4..f14d1b7 100644
+--- a/cpp/yolov8pose_postprocess.cpp
++++ b/cpp/yolov8pose_postprocess.cpp
+@@ -212,8 +212,8 @@ std::vector<Decodings> decode_boxes_and_keypoints(std::vector<HailoTensorPtr> ra
+     for (uint i = 0; i < raw_boxes_outputs.size(); i++)
+     {
+         // Boxes setup
+-        float32_t qp_scale = raw_boxes_outputs[i]->vstream_info().quant_info.qp_scale;
+-        float32_t qp_zp = raw_boxes_outputs[i]->vstream_info().quant_info.qp_zp;
++        float32_t qp_scale = raw_boxes_outputs[i]->quant_info().qp_scale;
++        float32_t qp_zp = raw_boxes_outputs[i]->quant_info().qp_zp;
+ 
+         auto output_b = common::get_xtensor(raw_boxes_outputs[i]);
+         int num_proposals = output_b.shape(0) * output_b.shape(1);
+@@ -223,10 +223,10 @@ std::vector<Decodings> decode_boxes_and_keypoints(std::vector<HailoTensorPtr> ra
+         auto shape = {quantized_boxes.shape(1), quantized_boxes.shape(2)};
+ 
+         // Keypoints setup
+-        float32_t qp_scale_kpts = raw_keypoints[i]->vstream_info().quant_info.qp_scale;
+-        float32_t qp_zp_kpts = raw_keypoints[i]->vstream_info().quant_info.qp_zp;
+-        hailo_format_type_t keypoints_format = raw_keypoints[i]->vstream_info().format.type;
+-        if (keypoints_format == HAILO_FORMAT_TYPE_UINT8)
++        float32_t qp_scale_kpts = raw_keypoints[i]->quant_info().qp_scale;
++        float32_t qp_zp_kpts = raw_keypoints[i]->quant_info().qp_zp;
++        HailoTensorFormatType keypoints_format = raw_keypoints[i]->format().type;
++        if (keypoints_format == HailoTensorFormatType::HAILO_FORMAT_TYPE_UINT8)
+         {
+             throw std::runtime_error("This postprocess does not support uint8 keypoints format, download the updated HEF version.");
+         }
+@@ -323,7 +323,7 @@ Triple get_boxes_scores_keypoints(std::vector<HailoTensorPtr> &tensors, int num_
+         outputs_boxes[i / 3] = tensors[i];
+ 
+         // Extract and dequantize the scores outputs
+-        auto dequantized_output_s = common::dequantize(common::get_xtensor(tensors[i + 1]), tensors[i + 1]->vstream_info().quant_info.qp_scale, tensors[i + 1]->vstream_info().quant_info.qp_zp);
++        auto dequantized_output_s = common::dequantize(common::get_xtensor(tensors[i + 1]), tensors[i + 1]->quant_info().qp_scale, tensors[i + 1]->quant_info().qp_zp);
+         int num_proposals_scores = dequantized_output_s.shape(0) * dequantized_output_s.shape(1);
+ 
+         // From the layer extract the scores

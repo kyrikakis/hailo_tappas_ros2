@@ -19,14 +19,14 @@ download_model() {
 }
 
 # Define all URLs in arrays
+# Hailo Model Zoo v2.17.0 (HailoRT 4.23): HailoRT 4.23 rejects the TAPPAS v3.31 face models
+# ("HEF is outdated and no longer supported")
 H8_HEFS=(
-  "https://hailo-model-zoo.s3.eu-west-2.amazonaws.com/ModelZoo/Compiled/v2.13.0/hailo8/yolov8m.hef"
-  "https://hailo-tappas.s3.eu-west-2.amazonaws.com/v3.31/general/hefs/arcface_mobilefacenet_v1.hef"
-  "https://hailo-tappas.s3.eu-west-2.amazonaws.com/v3.31/general/hefs/scrfd_10g.hef"
+  "https://hailo-model-zoo.s3.eu-west-2.amazonaws.com/ModelZoo/Compiled/v2.17.0/hailo8/yolov8m.hef"
+  "https://hailo-model-zoo.s3.eu-west-2.amazonaws.com/ModelZoo/Compiled/v2.17.0/hailo8/arcface_mobilefacenet.hef"
+  "https://hailo-model-zoo.s3.eu-west-2.amazonaws.com/ModelZoo/Compiled/v2.17.0/hailo8/scrfd_10g.hef"
 )
 
-# arcface and scrfd: the v3.31 files above (the unversioned copies are gone, 404,
-# and had the same names)
 H8L_HEFS=(
   "https://hailo-csdata.s3.eu-west-2.amazonaws.com/resources/hefs/h8l_rpi/yolov8s_h8l.hef"
 )

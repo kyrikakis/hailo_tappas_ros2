@@ -98,7 +98,7 @@ Furthermore, the original tappas [gallery](https://github.com/hailo-ai/tappas/bl
 | Task | Model | HW Accuracy | FPS (Batch Size=8) | Input Resolution |
 | ---- | ----- | ----------- | ------------------ | ---------------- |
 |**Face Detection** | scrfd_10g | 82.06 | 303.40 | 640x640x3 |
-|**Face Recognition**| arcface_mobilefacenet_v1 | 99.47 | 3457.79 | 112x112x3 |
+|**Face Recognition**| arcface_mobilefacenet | 99.47 | 3457.79 | 112x112x3 |
 |**Object Detection**| yolov8m | 49.10 | 139.10 | 640x640x3 |
 
 ## Test

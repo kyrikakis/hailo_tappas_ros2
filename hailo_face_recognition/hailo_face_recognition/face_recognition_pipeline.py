@@ -94,7 +94,7 @@ class GStreamerFaceRecognitionApp(GStreamerApp):
         )
 
         self.face_recognition_hef_path = os.path.join(
-            self.current_path, "resources/arcface_mobilefacenet_v1.hef"
+            self.current_path, "resources/arcface_mobilefacenet.hef"
         )
 
         # Get post-process paths
@@ -105,9 +105,8 @@ class GStreamerFaceRecognitionApp(GStreamerApp):
         )
         self.yolo_post_function_name = "filter_letterbox"
 
-        self.face_detection_post = os.path.join(
-            tappas_post_process_path, "libscrfd_post.so"
-        )
+        # Built in the image from TAPPAS master: the Model Zoo SCRFD's layer names
+        self.face_detection_post = "/usr/local/lib/hailo_tappas_ros2/libscrfd_post.so"
         self.face_detection_config = os.path.join(
             self.current_path, "resources/scrfd.json"
         )
@@ -226,7 +225,9 @@ class GStreamerFaceRecognitionApp(GStreamerApp):
                 vdevice_group_id={self.vdevice_group_id} ! "
             f"queue name=recognition_post_q leaky=no max-size-buffers=30 max-size-bytes=0 \
                 max-size-time=0 ! "
-            f"hailofilter function-name=arcface_rgb so-path={self.face_recognition_post} \
+            # arcface_nv12: TAPPAS 5.1's entry point that reads arcface_mobilefacenet/fc1, the
+            # Model Zoo model's output (arcface_rgb reads the old TAPPAS model's name and threw)
+            f"hailofilter function-name=arcface_nv12 so-path={self.face_recognition_post} \
                 name=face_recognition_hailofilter qos=false ! "
             f"queue name=recognition_pre_agg_q leaky=no max-size-buffers=30 max-size-bytes=0 \
                 max-size-time=0 ! agg2. agg2. ! "

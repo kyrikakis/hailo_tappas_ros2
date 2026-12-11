@@ -2,11 +2,11 @@
     "python.defaultInterpreterPath": "/usr/bin/python3",
     "python.autoComplete.extraPaths": [
         "/workspaces/install",
-        "/opt/ros/jazzy/lib/python3.11/site-packages"
+        "/opt/ros/lyrical/lib/python3.13/site-packages"
     ],
     "python.analysis.extraPaths": [
         "/workspaces/install",
-        "/opt/ros/jazzy/lib/python3.11/site-packages"
+        "/opt/ros/lyrical/lib/python3.13/site-packages"
     ],
     "cmake.ignoreCMakeListsMissing": true,
     "python.analysis.inlayHints.pytestParameters": true,

@@ -1,6 +1,1 @@
-numpy<2.0.0
-setproctitle
-opencv-python
 debugpy
-pydocstyle
-hailo-apps-infra

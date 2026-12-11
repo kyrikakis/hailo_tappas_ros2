@@ -7,7 +7,8 @@ getent group i2c || groupadd -g 990 i2c
 usermod -aG i2c ros
 
 # setup ros environment
-export ROS_DISTRO=jazzy
+export ROS_DISTRO=lyrical
+export RMW_IMPLEMENTATION=rmw_fastrtps_cpp
 export ROS_DOMAIN_ID=20
 source "/opt/ros/$ROS_DISTRO/setup.bash"
 source "/workspaces/install/setup.bash"
