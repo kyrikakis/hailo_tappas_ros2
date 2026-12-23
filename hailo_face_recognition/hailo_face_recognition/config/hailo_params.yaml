@@ -15,4 +15,15 @@ hailo_face_recognition:
       # mirrored left-right (text reads backwards). Done by the sensor, no CPU cost.
       hflip: true
       vflip: false
-      draw_overlay: true # Draw boxes/labels on ~/image_bbx frames (CPU cost)
+      # ~/image_bbx/compressed: JPEG with the boxes drawn in (made only while subscribed)
+      draw_overlay: true
+      # Pixelate every face the gallery does not recognise, before any picture is made
+      blur_unknown_faces: true
+      # ~/still/compressed: JPEG without boxes, at most this many per second
+      still_fps: 2.0
+      # ~/video_<width>: H.264, each encoded only while subscribed; the bitrate ceilings
+      video_widths: [640, 1280]
+      video_max_kbps: [1500, 4000]
+      video_crf: 23
+      # Boxes drawn into the video too (live: ros2 param set ... video_boxes true)
+      video_boxes: false

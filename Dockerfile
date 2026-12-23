@@ -95,8 +95,18 @@ RUN cd / && git clone https://github.com/kyrikakis/hailo-apps-infra.git && \
     mv .git/config.tmp .git/config && \
     pip install -v --no-deps --no-build-isolation -e . --break-system-packages
 
+# x264enc (the H.264 video outputs); a layer of its own so the ones above stay cached
+RUN apt-get update && apt-get install -y gstreamer1.0-plugins-ugly
+
 RUN mkdir -p /workspaces/src/hailo_tappas_ros2/
 COPY . /workspaces/src/hailo_tappas_ros2/
+
+# The privacy blur (hailofilter): unrecognised faces pixelated before any output
+RUN g++ -shared -fPIC -O2 -std=c++17 \
+        $(pkg-config --cflags hailo-tappas-core gstreamer-video-1.0) \
+        /workspaces/src/hailo_tappas_ros2/hailo_face_recognition/cpp/privacy_blur.cpp \
+        -o /usr/local/lib/hailo_tappas_ros2/libprivacy_blur.so \
+        $(pkg-config --libs hailo-tappas-core gstreamer-video-1.0)
 RUN cp /workspaces/src/hailo_tappas_ros2/supervisor/hailo.conf /etc/supervisor/conf.d/
 
 # Install requirements (hailo-apps-infra is installed above; numpy and OpenCV from Debian)

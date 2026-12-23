@@ -37,11 +37,6 @@ def mock_gallery():
 
 
 @pytest.fixture
-def mock_frame_callback():
-    return MagicMock()
-
-
-@pytest.fixture
 def mock_detections_callback():
     return MagicMock()
 
@@ -97,23 +92,23 @@ def mock_get_roi():
 
 def test_app_callback(
     mock_gallery,
-    mock_frame_callback,
     mock_detections_callback,
     mock_pad,
     mock_info,
     mock_get_roi,
 ):
-    hailo_detection = HailoDetection(
-        mock_gallery, mock_frame_callback, mock_detections_callback
-    )
+    hailo_detection = HailoDetection(mock_gallery, mock_detections_callback)
     result = hailo_detection.app_callback(mock_pad, mock_info)
 
     assert result == Gst.PadProbeReturn.OK
     mock_gallery.update.assert_called_once_with(
         [mock_get_roi.return_value.get_objects_typed.return_value[0]]
     )
-    mock_frame_callback.assert_called_once()
     mock_detections_callback.assert_called_once()
+    # The frame's PTS goes with the detections (the outputs' stamps)
+    assert mock_detections_callback.call_args[0][1] == mock_info.get_buffer.return_value.pts
+    # No frame is read here: the pipeline's elements make the pictures
+    mock_info.get_buffer.return_value.map.assert_not_called()
 
     # Assert Detection2D content
     detections_array = mock_detections_callback.call_args[0][0]
@@ -156,19 +151,15 @@ def test_app_callback(
 
 def test_app_callback_no_buffer(
     mock_gallery,
-    mock_frame_callback,
     mock_detections_callback,
     mock_pad,
     mock_info,
     mock_get_roi,
 ):
     mock_info.get_buffer.return_value = None
-    hailo_detection = HailoDetection(
-        mock_gallery, mock_frame_callback, mock_detections_callback
-    )
+    hailo_detection = HailoDetection(mock_gallery, mock_detections_callback)
     result = hailo_detection.app_callback(mock_pad, mock_info)
 
     assert result == Gst.PadProbeReturn.OK
     mock_get_roi.return_value.assert_not_called()
-    mock_frame_callback.assert_not_called()
     mock_detections_callback.assert_not_called()

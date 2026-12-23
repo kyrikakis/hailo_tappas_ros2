@@ -156,10 +156,20 @@ ros2 service call /hailo_face_recognition/delete_face hailo_msgs/srv/DeleteGalle
 
 ## Published topics
 
-| Topic                                        | Type                                                                                                                                | Description                     |
-| -------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- | ------------------------------- |
-| /hailo_face_recognition/image_bbx/compressed | [`sensor_msgs.msg.Image`](https://github.com/ros2/common_interfaces/blob/jazzy/sensor_msgs/msg/Image.msg)                           | image frame with bounding boxes |
-| /hailo_face_recognition/detections           | [`vision_msgs.msg.Detection2DArray`](https://github.com/ros-perception/vision_msgs/blob/4.1.1/vision_msgs/msg/Detection2DArray.msg) | A list of 2D detections         |
+| Topic | Type | Description |
+| --- | --- | --- |
+| /hailo_face_recognition/detections | [`vision_msgs.msg.Detection2DArray`](https://github.com/ros-perception/vision_msgs/blob/4.1.1/vision_msgs/msg/Detection2DArray.msg) | A list of 2D detections |
+| /hailo_face_recognition/still/compressed | [`sensor_msgs.msg.CompressedImage`](https://github.com/ros2/common_interfaces/blob/jazzy/sensor_msgs/msg/CompressedImage.msg) | JPEG without boxes, at most `still_fps` a second |
+| /hailo_face_recognition/video_&lt;width&gt; | [`sensor_msgs.msg.CompressedImage`](https://github.com/ros2/common_interfaces/blob/jazzy/sensor_msgs/msg/CompressedImage.msg) | H.264 (`format` "h264"): one access unit per message, starting with an access unit delimiter; constrained baseline, a keyframe every second. One topic per `video_widths` entry (default 640 and 1280). Boxes drawn in while `video_boxes` is on |
+| /hailo_face_recognition/image_bbx/compressed | [`sensor_msgs.msg.CompressedImage`](https://github.com/ros2/common_interfaces/blob/jazzy/sensor_msgs/msg/CompressedImage.msg) | JPEG with the bounding boxes drawn in |
+
+Every picture is made by the GStreamer pipeline's own elements (`jpegenc`, `x264enc`,
+`hailooverlay`), and only while the topic has a subscriber: an output nobody reads costs
+nothing. A frame's pictures carry the same stamp as its detections.
+
+With `blur_unknown_faces` on, every face the gallery does not recognise is pixelated in
+the frame (`cpp/privacy_blur.cpp`, run by `hailofilter`) before any picture is made, so
+no topic carries it. A new face stays pixelated for the few frames until it is matched.
 
 ## Exposed Services
 

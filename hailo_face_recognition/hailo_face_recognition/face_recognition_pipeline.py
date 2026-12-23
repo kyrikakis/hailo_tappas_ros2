@@ -23,6 +23,10 @@ from hailo_apps_infra.gstreamer_helper_pipelines import (
 from hailo_common.gstreamer_app import (
     GStreamerApp,
 )
+from hailo_face_recognition.camera_outputs import (
+    OutputsConfig,
+    outputs_pipeline,
+)
 import gi
 import os
 import setproctitle
@@ -43,7 +47,7 @@ class GStreamerFaceRecognitionApp(GStreamerApp):
         video_height: int,
         video_fps: int,
         object_detection: bool,
-        draw_overlay: bool,
+        outputs: OutputsConfig,
         app_callback: Callable[
             [gi.repository.Gst.Pad, gi.repository.Gst.PadProbeInfo], None
         ],
@@ -55,7 +59,7 @@ class GStreamerFaceRecognitionApp(GStreamerApp):
 
         self.app_callback = app_callback
         self.object_detection = object_detection
-        self.draw_overlay = draw_overlay
+        self.outputs = outputs
         # Additional initialization code can be added here
         # Set Hailo parameters these parameters should be set based on the model used
         self.vdevice_group_id = 1
@@ -146,9 +150,7 @@ class GStreamerFaceRecognitionApp(GStreamerApp):
             f"{self.face_detection_pipeline()}"
             f"{self.face_tracker_pipeline()}"
             f"{self.face_recognition_pipeline()}"
-            f"{self.overlay_pipeline()}"
-            f"{self.user_callback_pipeline()} ! "
-            f"{self.display_pipeline()}"
+            f"{outputs_pipeline(self.outputs)}"
         )
         print(pipeline_string)
         return pipeline_string
@@ -234,33 +236,3 @@ class GStreamerFaceRecognitionApp(GStreamerApp):
         )
 
         return inference_pipeline
-
-    def overlay_pipeline(self):
-        if not self.draw_overlay:
-            return ""
-        user_callback_pipeline = (
-            "queue name=hailo_pre_draw2 leaky=no max-size-buffers=30 max-size-bytes=0 \
-                max-size-time=0 ! "
-            "hailooverlay name=hailo_overlay qos=false show-confidence=false local-gallery=false \
-                line-thickness=5 font-thickness=2 landmark-point-radius=8 ! "
-        )
-        return user_callback_pipeline
-
-    def user_callback_pipeline(self):
-        user_callback_pipeline = (
-            "queue name=dentity_callback_q leaky=no max-size-buffers=30 max-size-bytes=0 \
-                max-size-time=0 ! "
-            "identity name=identity_callback "
-        )
-        return user_callback_pipeline
-
-    def display_pipeline(self):
-        display_pipeline = (
-            "queue name=hailo_post_draw leaky=no max-size-buffers=30 max-size-bytes=0 \
-                max-size-time=0 ! "
-            "videoconvert name=sink_videoconvert n-threads=2 qos=false ! "
-            "queue name=hailo_display_q_0 leaky=no max-size-buffers=30 max-size-bytes=0 \
-                max-size-time=0 ! "
-            "fakevideosink sync=false "
-        )
-        return display_pipeline

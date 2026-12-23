@@ -28,10 +28,16 @@ from hailo_common.embeddings_gallery import (
     GalleryAppendStatus,
     GalleryDeletionStatus,
 )
-import cv2
 from rclpy import Parameter
+from rcl_interfaces.msg import SetParametersResult
 from hailo_face_recognition.face_recognition_pipeline import GStreamerFaceRecognitionApp
-from threading import Thread
+from hailo_face_recognition.camera_outputs import (
+    CameraOutputs,
+    OutputsConfig,
+    video_streams,
+)
+from collections import OrderedDict
+from threading import Lock, Thread
 import os
 from typing import (
     List,
@@ -41,8 +47,23 @@ from vision_msgs.msg import (
     Detection2D,
 )
 
+# The privacy blur filter, built into the image (cpp/privacy_blur.cpp)
+PRIVACY_BLUR_SO = "/usr/local/lib/hailo_tappas_ros2/libprivacy_blur.so"
+
 
 class FaceRecognitionNode(Node):
+    """Face recognition and object detection on the Hailo, and the camera's outputs.
+
+    Topics (each picture made only while someone subscribes; see camera_outputs):
+    ~/detections, ~/still/compressed (JPEG, no boxes, at most still_fps),
+    ~/video_<width> (CompressedImage, format "h264": one access unit per message, a
+    keyframe every second), ~/image_bbx/compressed (JPEG with the boxes drawn in).
+    Every picture of a frame and its detections carry the same stamp.
+
+    blur_unknown_faces: every face the gallery does not recognise is pixelated before
+    any picture is made. video_boxes (live): the boxes drawn into the video too.
+    """
+
     def __init__(self):
         Node.__init__(self, "hailo_face_recognition")
 
@@ -50,6 +71,9 @@ class FaceRecognitionNode(Node):
             CompressedImage, "~/image_bbx/compressed", 10
         )
         self.image_publisher = self.create_publisher(Image, "~/image_bbx", 10)
+        self.still_publisher = self.create_publisher(
+            CompressedImage, "~/still/compressed", 10
+        )
 
         self.detections_publisher = self.create_publisher(
             Detection2DArray, "~/detections", 10
@@ -74,6 +98,12 @@ class FaceRecognitionNode(Node):
                 ("draw_overlay", True),
                 ("hflip", False),
                 ("vflip", False),
+                ("blur_unknown_faces", False),
+                ("still_fps", 2.0),
+                ("video_widths", [640, 1280]),
+                ("video_max_kbps", [1500, 4000]),
+                ("video_crf", 23),
+                ("video_boxes", False),
             ],
         )
         input = self.get_parameter("input").get_parameter_value().string_value
@@ -109,12 +139,34 @@ class FaceRecognitionNode(Node):
 
         self.face_recognition = HailoDetection(
             self.gallery,
-            self.frame_callback,
             self.detection_callback,
-            frame_needed=lambda: (
-                self.image_publisher_compressed.get_subscription_count() > 0
-            ),
         )
+
+        param = self.get_parameter
+        blur = param("blur_unknown_faces").value
+        outputs = OutputsConfig(
+            camera_width=video_width,
+            camera_height=video_height,
+            blur_so=PRIVACY_BLUR_SO if blur else None,
+            still_fps=float(param("still_fps").value),
+            overlay=draw_overlay,
+            videos=video_streams(
+                list(param("video_widths").value), list(param("video_max_kbps").value),
+                video_width, video_height,
+            ),
+            video_crf=int(param("video_crf").value),
+        )
+        self.get_logger().info(
+            f"outputs: blur unknown faces {'on' if blur else 'off'}, still "
+            f"{outputs.still_fps} fps, video {[v.width for v in outputs.videos]}"
+        )
+        self.video_publishers = {
+            v.name: self.create_publisher(CompressedImage, f"~/{v.name}", 10)
+            for v in outputs.videos
+        }
+        # Buffer PTS -> the stamp of that frame's detections (its pictures get it too)
+        self.stamps = OrderedDict()
+        self.stamps_lock = Lock()
 
         gstreamer_app = GStreamerFaceRecognitionApp(
             input,
@@ -122,14 +174,36 @@ class FaceRecognitionNode(Node):
             video_height,
             video_fps,
             object_detection,
-            draw_overlay,
+            outputs,
             self.face_recognition.app_callback,
             hflip,
             vflip,
         )
+        self.outputs = CameraOutputs(gstreamer_app.pipeline, outputs, self.publish_picture)
+        self.outputs.set_boxes(param("video_boxes").value)
+        self.add_on_set_parameters_callback(self.on_parameters)
+        self.update_outputs()
+        self.create_timer(0.5, self.update_outputs)
 
         self.detection_thread = Thread(target=gstreamer_app.run)
         self.detection_thread.start()
+
+    def on_parameters(self, params):
+        for p in params:
+            if p.name == "video_boxes":
+                self.outputs.set_boxes(bool(p.value))
+        return SetParametersResult(successful=True)
+
+    def update_outputs(self):
+        """Open the outputs someone subscribes to, close the others."""
+        publishers = {
+            "still": self.still_publisher,
+            "image_bbx": self.image_publisher_compressed,
+            **self.video_publishers,
+        }
+        self.outputs.set_wanted(
+            {name: pub.get_subscription_count() > 0 for name, pub in publishers.items()}
+        )
 
     def _get_absolute_file_path_in_build_dir(self, file: str) -> str:
         # Get the directory of the current Python file
@@ -203,11 +277,15 @@ class FaceRecognitionNode(Node):
 
         return response
 
-    def detection_callback(self, detections: List[Detection2D]):
+    def detection_callback(self, detections: List[Detection2D], pts: int):
         msg = Detection2DArray()
         msg.header.frame_id = "camera_frame"
         msg.header.stamp = self.get_clock().now().to_msg()
         msg.detections = detections
+        with self.stamps_lock:
+            self.stamps[pts] = msg.header.stamp
+            while len(self.stamps) > 90:     # 6 s at 15 fps: the encoders are far quicker
+                self.stamps.popitem(last=False)
 
         for detection in msg.detections:
             detection.header.frame_id = "camera_frame"
@@ -215,15 +293,23 @@ class FaceRecognitionNode(Node):
 
         self.detections_publisher.publish(msg)
 
-    def frame_callback(self, frame: cv2.UMat):
-        ret, buffer = cv2.imencode(".jpg", frame)
+    def publish_picture(self, name: str, data: bytes, pts: int):
+        """A picture from one of the outputs (an appsink's thread)."""
+        with self.stamps_lock:
+            stamp = self.stamps.get(pts)
         msg = CompressedImage()
         msg.header.frame_id = "camera_frame"
-        msg.header.stamp = self.get_clock().now().to_msg()
-        msg.format = "jpeg"
-        msg.data = buffer.tobytes()
-
-        self.image_publisher_compressed.publish(msg)
+        msg.header.stamp = stamp if stamp is not None else self.get_clock().now().to_msg()
+        msg.data = data
+        if name.startswith("video_"):
+            msg.format = "h264"
+            self.video_publishers[name].publish(msg)
+        else:
+            msg.format = "jpeg"
+            if name == "still":
+                self.still_publisher.publish(msg)
+            else:
+                self.image_publisher_compressed.publish(msg)
 
 
 def main(args=None):
