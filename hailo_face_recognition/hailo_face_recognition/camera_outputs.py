@@ -18,7 +18,9 @@ The frame never passes through Python: after the pad probe (detections, the gall
 recognition) and the privacy blur (unrecognised faces pixelated, privacy_blur.cpp), a tee
 feeds one branch per output, each behind a valve that stays closed while nobody subscribes:
 
-- still: JPEG at up to still_fps, no boxes (photos, keyframes)
+- still: JPEG, no boxes (photos, keyframes): its valve opens for one frame every
+  1 / still_fps s (at most at the node's update rate, 2 a second) and closes again when
+  that frame is out, so only the frames published are encoded
 - video_<width>: H.264 (x264, baseline, a keyframe every second, an access unit
   delimiter before each frame), boxes drawn in only while boxes are switched on
 - image_bbx: JPEG with the boxes drawn in (hailooverlay), as the node always published
@@ -27,6 +29,7 @@ Python only opens and closes the valves and publishes what the appsinks hand ove
 """
 
 from dataclasses import dataclass, field
+import time
 from typing import Callable, Dict, List, Optional
 
 import gi
@@ -117,13 +120,11 @@ def outputs_pipeline(config: OutputsConfig) -> str:
         + " ! fakesink name=sink sync=false async=false "
     )
     if config.still_fps > 0:
-        # max-rate counts frames per second (integer); the still's own rate below 1 fps
-        # is left to the subscriber
-        rate = max(1, round(config.still_fps))
+        # No videorate: in this pipeline its max-rate let 4-5 frames a second through
+        # (2026-12-23); the valve is opened for one frame at a time instead
         parts.append(
             "outputs. ! " + LEAKY_QUEUE.format(name="still_q", n=1)
-            + " ! valve name=still_valve drop=true ! "
-            f"videorate drop-only=true max-rate={rate} ! {jpeg} ! "
+            + f" ! valve name=still_valve drop=true ! {jpeg} ! "
             + APPSINK.format(name="still_sink", n=2, drop="true") + " "
         )
     if config.overlay:
@@ -213,6 +214,7 @@ class CameraOutputs:
         self.open: Dict[str, bool] = {}
         self.boxes = False
         self.selected = None        # the selector's pad last set
+        self.still_at = -1e9        # when the still's valve was last opened
         sinks = {}
         if config.still_fps > 0:
             sinks["still"] = "still_sink"
@@ -230,9 +232,12 @@ class CameraOutputs:
         return self.pipeline.get_by_name(valve)
 
     def set_wanted(self, wanted: Dict[str, bool]):
-        """Open the branches someone subscribes to, close the others."""
+        """Open the branches someone subscribes to, close the others (every 0.5 s)."""
         for name in self.names:
             on = bool(wanted.get(name))
+            if name == "still":
+                self._still(on)
+                continue
             if self.open.get(name) != on:
                 self.open[name] = on
                 self._valve(name).set_property("drop", not on)
@@ -240,6 +245,15 @@ class CameraOutputs:
             any_video = any(self.open.get(v.name) for v in self.config.videos)
             self.pipeline.get_by_name("video_valve").set_property("drop", not any_video)
             self._apply_boxes(any_video)
+
+    def _still(self, wanted: bool):
+        """Let one frame through if a still is due (the sample callback closes it)."""
+        now = time.monotonic()
+        if wanted and now - self.still_at >= 1.0 / self.config.still_fps - 0.05:
+            self.still_at = now
+            self._valve("still").set_property("drop", False)
+        elif not wanted:
+            self._valve("still").set_property("drop", True)
 
     def set_boxes(self, on: bool):
         """Draw the detections' boxes into the video streams (live)."""
@@ -281,7 +295,9 @@ class CameraOutputs:
             data = bytes(info.data)
         finally:
             buffer.unmap(info)
-        if name.startswith("video_"):
+        if name == "still":
+            self._valve("still").set_property("drop", True)    # one frame per opening
+        elif name.startswith("video_"):
             data = with_aud(data)
         self.publish(name, data, buffer.pts)
         return Gst.FlowReturn.OK
